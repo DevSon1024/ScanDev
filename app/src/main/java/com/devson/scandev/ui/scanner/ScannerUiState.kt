@@ -3,6 +3,7 @@ package com.devson.scandev.ui.scanner
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import com.devson.scandev.scanner.model.DetectedBarcode
+import com.devson.scandev.scanner.model.ScannedPayload
 
 @Immutable
 data class ScannerUiState(
@@ -16,6 +17,8 @@ data class ScannerUiState(
     val focusPoint: Offset? = null,
     val isGalleryDecoding: Boolean = false,
     val latestScan: DetectedBarcode? = null,
+    val activePayload: ScannedPayload? = null,
+    val isScanningPaused: Boolean = false,
     val snackbarMessage: String? = null,
     val errorMessage: String? = null
 )

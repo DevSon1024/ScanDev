@@ -23,6 +23,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devson.scandev.scanner.analyzer.BarcodeAnalyzer
 import com.devson.scandev.scanner.analyzer.GalleryBarcodeDecoder
+import com.devson.scandev.scanner.model.DetectedBarcode
+import com.devson.scandev.scanner.parser.PayloadParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -106,6 +108,7 @@ class ScannerViewModel : ViewModel() {
             val analyzer = BarcodeAnalyzer(
                 maxSupportedZoomRatio = maxZoomRatio,
                 isAutoZoomEnabled = { _uiState.value.isAutoZoomEnabled },
+                isScanningPaused = { _uiState.value.isScanningPaused },
                 onZoomSuggested = { suggestedRatio ->
                     val currentZoom = zoomLiveData.value
                     val minRatio = currentZoom?.minZoomRatio ?: minZoomRatio
@@ -114,9 +117,7 @@ class ScannerViewModel : ViewModel() {
                     camera.cameraControl.setZoomRatio(clamped)
                     true
                 },
-                onBarcodeDetected = { barcode ->
-                    _uiState.update { it.copy(latestScan = barcode) }
-                }
+                onBarcodeDetected = ::handleDetectedBarcode
             )
             activeAnalyzer = analyzer
             imageAnalysisUseCase.setAnalyzer(analysisExecutor, analyzer)
@@ -230,12 +231,8 @@ class ScannerViewModel : ViewModel() {
             result.fold(
                 onSuccess = { barcode ->
                     if (barcode != null) {
-                        _uiState.update {
-                            it.copy(
-                                isGalleryDecoding = false,
-                                latestScan = barcode
-                            )
-                        }
+                        _uiState.update { it.copy(isGalleryDecoding = false) }
+                        handleDetectedBarcode(barcode)
                     } else {
                         _uiState.update {
                             it.copy(
@@ -255,6 +252,31 @@ class ScannerViewModel : ViewModel() {
                 }
             )
         }
+    }
+
+    private fun handleDetectedBarcode(barcode: DetectedBarcode) {
+        val parsed = PayloadParser.parse(barcode)
+        _uiState.update {
+            it.copy(
+                latestScan = barcode,
+                activePayload = parsed,
+                isScanningPaused = true
+            )
+        }
+    }
+
+    fun dismissResultSheet() {
+        _uiState.update {
+            it.copy(
+                activePayload = null,
+                latestScan = null,
+                isScanningPaused = false
+            )
+        }
+    }
+
+    fun showSnackbar(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     fun clearLatestScan() {

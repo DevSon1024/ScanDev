@@ -5,11 +5,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.viewfinder.core.ImplementationMode
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -17,10 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -41,7 +34,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,11 +46,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.devson.scandev.scanner.action.PayloadActionDispatcher
+import com.devson.scandev.ui.scanner.components.ScanResultBottomSheet
 import com.devson.scandev.ui.scanner.components.ScannerHudOverlay
 import java.util.Locale
 
@@ -217,56 +210,6 @@ fun ScannerScreen(
         ) {
             SnackbarHost(hostState = snackbarHostState)
 
-            AnimatedVisibility(
-                visible = uiState.latestScan != null,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                uiState.latestScan?.let { scan ->
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF14181F).copy(alpha = 0.94f),
-                        contentColor = Color(0xFFF3F4F6),
-                        tonalElevation = 6.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            ) {
-                                Text(
-                                    text = scan.formatName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = scan.displayValue,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            TextButton(
-                                onClick = viewModel::clearLatestScan,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Clear")
-                            }
-                        }
-                    }
-                }
-            }
-
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = Color(0xFF101318).copy(alpha = 0.82f),
@@ -353,6 +296,37 @@ fun ScannerScreen(
                     }
                 }
             }
+        }
+
+        uiState.activePayload?.let { payload ->
+            ScanResultBottomSheet(
+                payload = payload,
+                onDismiss = viewModel::dismissResultSheet,
+                onPrimaryAction = {
+                    PayloadActionDispatcher.dispatchPrimaryAction(context, payload)
+                        .onSuccess { msg ->
+                            if (msg != null) viewModel.showSnackbar(msg)
+                        }
+                        .onFailure { error ->
+                            viewModel.showSnackbar(error.localizedMessage ?: "Unable to perform action")
+                        }
+                },
+                onCopyRaw = {
+                    PayloadActionDispatcher.copyToClipboard(context, "Scanned Value", payload.rawValue)
+                        .onSuccess { msg ->
+                            if (msg != null) viewModel.showSnackbar(msg)
+                        }
+                        .onFailure { error ->
+                            viewModel.showSnackbar(error.localizedMessage ?: "Unable to copy")
+                        }
+                },
+                onShare = {
+                    PayloadActionDispatcher.shareText(context, payload.rawValue)
+                        .onFailure { error ->
+                            viewModel.showSnackbar(error.localizedMessage ?: "Unable to share")
+                        }
+                }
+            )
         }
 
         uiState.errorMessage?.let { message ->

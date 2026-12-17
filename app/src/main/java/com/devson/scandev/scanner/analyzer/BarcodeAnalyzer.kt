@@ -16,6 +16,7 @@ import com.google.mlkit.vision.common.InputImage
 class BarcodeAnalyzer(
     maxSupportedZoomRatio: Float,
     private val isAutoZoomEnabled: () -> Boolean,
+    private val isScanningPaused: () -> Boolean,
     private val onZoomSuggested: (Float) -> Boolean,
     private val onBarcodeDetected: (DetectedBarcode) -> Unit
 ) : ImageAnalysis.Analyzer {
@@ -45,6 +46,11 @@ class BarcodeAnalyzer(
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
+        if (isScanningPaused()) {
+            imageProxy.close()
+            return
+        }
+
         val mediaImage = imageProxy.image
         if (mediaImage == null) {
             imageProxy.close()
