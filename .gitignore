@@ -16,3 +16,4 @@ local.properties
 *.jks
 /*.txt
 /*.log
+update_details.md
