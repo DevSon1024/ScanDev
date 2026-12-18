@@ -86,6 +86,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private var boundCamera: Camera? = null
     private var activeAnalyzer: BarcodeAnalyzer? = null
     private var focusClearJob: Job? = null
+    private var latestScanClearJob: Job? = null
     private var lastBatchInsertMs: Long = 0L
     private val multiTtlCache = LinkedHashMap<String, DetectedBarcode>()
 
@@ -202,7 +203,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     currentZoomRatio = 1f,
                     minZoomRatio = 1f,
                     maxZoomRatio = 1f,
-                    focusPoint = null
+                    focusPoint = null,
+                    latestScan = null,
+                    liveDetectedBarcodes = emptyList(),
+                    isScanningPaused = false
                 )
             }
         }
@@ -226,6 +230,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setScanMode(mode: ScanMode) {
+        latestScanClearJob?.cancel()
         multiTtlCache.clear()
         if (mode == ScanMode.MULTI && _uiState.value.currentZoomRatio > 1.05f) {
             resetZoom()
@@ -488,6 +493,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         isScanningPaused = false
                     )
                 }
+                scheduleLatestScanClear()
             }
         } else {
             if (state.settings.isAutoOpenUrls && parsed is ScannedPayload.WebUrl) {
@@ -497,7 +503,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         autoOpenUrlEvent = parsed
                     )
                 }
+                scheduleLatestScanClear()
             } else {
+                latestScanClearJob?.cancel()
                 _uiState.update {
                     it.copy(
                         latestScan = barcode,
@@ -509,7 +517,18 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun scheduleLatestScanClear() {
+        latestScanClearJob?.cancel()
+        latestScanClearJob = viewModelScope.launch {
+            delay(LATEST_SCAN_FLASH_MS)
+            _uiState.update { state ->
+                if (state.isScanningPaused) state else state.copy(latestScan = null)
+            }
+        }
+    }
+
     fun dismissResultSheet() {
+        latestScanClearJob?.cancel()
         val hasMultiCapture = _uiState.value.capturedMultiPayloads.isNotEmpty()
         _uiState.update {
             it.copy(
@@ -535,6 +554,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         focusClearJob?.cancel()
+        latestScanClearJob?.cancel()
         imageAnalysisUseCase.clearAnalyzer()
         activeAnalyzer?.close()
         activeAnalyzer = null
@@ -548,6 +568,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     private companion object {
         const val FOCUS_INDICATOR_DURATION_MS = 1000L
+        const val LATEST_SCAN_FLASH_MS = 700L
         const val SINGLE_DEBOUNCE_MS = 1500L
         const val BATCH_DEBOUNCE_MS = 2000L
         const val MULTI_TTL_MS = 500L
