@@ -9,13 +9,7 @@ Native Android QR & barcode scanner built with Kotlin, Jetpack Compose, Material
 ## Demo
 
 <p align="center">
-  <video src="Screenshots/ScanDev-Recording.mp4" controls muted width="300">
-    Your viewer does not support inline video playback.
-  </video>
-</p>
-
-<p align="center">
-  <a href="Screenshots/ScanDev-Recording.mp4">Watch Device Recording (MP4)</a>
+  <img src="Screenshots/ScanDev-Demo.gif" alt="ScanDev Device Demo" width="300" />
 </p>
 
 ## Features
