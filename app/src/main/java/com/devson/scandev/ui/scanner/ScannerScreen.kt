@@ -5,6 +5,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.viewfinder.core.ImplementationMode
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -23,9 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,12 +59,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.devson.scandev.scanner.action.PayloadActionDispatcher
+import com.devson.scandev.ui.scanner.components.BatchQueueBottomSheet
 import com.devson.scandev.ui.scanner.components.ScanResultBottomSheet
 import com.devson.scandev.ui.scanner.components.ScannerHudOverlay
 import java.util.Locale
 
 @Composable
 fun ScannerScreen(
+    onNavigateToHistory: () -> Unit,
+    onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ScannerViewModel = viewModel()
 ) {
@@ -80,9 +91,18 @@ fun ScannerScreen(
     }
 
     LaunchedEffect(uiState.latestScan?.timestampMs) {
-        if (uiState.latestScan != null) {
+        if (uiState.latestScan != null && uiState.settings.isHapticsEnabled) {
             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
         }
+    }
+
+    LaunchedEffect(uiState.autoOpenUrlEvent) {
+        val urlPayload = uiState.autoOpenUrlEvent ?: return@LaunchedEffect
+        PayloadActionDispatcher.dispatchPrimaryAction(context, urlPayload)
+            .onFailure { error ->
+                viewModel.showSnackbar(error.localizedMessage ?: "Unable to open URL")
+            }
+        viewModel.consumeAutoOpenUrl()
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -162,7 +182,7 @@ fun ScannerScreen(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -186,13 +206,45 @@ fun ScannerScreen(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = String.format(Locale.US, "%.1fx", uiState.currentZoomRatio),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = viewModel::toggleBatchMode,
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (uiState.isBatchMode) {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f)
+                    } else {
+                        Color.Transparent
+                    },
+                    contentColor = if (uiState.isBatchMode) {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    } else {
+                        Color.White
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DynamicFeed,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Batch",
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
@@ -210,6 +262,38 @@ fun ScannerScreen(
         ) {
             SnackbarHost(hostState = snackbarHostState)
 
+            AnimatedVisibility(
+                visible = uiState.isBatchMode && uiState.batchItems.isNotEmpty(),
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
+                Surface(
+                    onClick = viewModel::openBatchSheet,
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DynamicFeed,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${uiState.batchItems.size} scanned",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = Color(0xFF101318).copy(alpha = 0.82f),
@@ -221,6 +305,17 @@ fun ScannerScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = onNavigateToHistory,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Scan history",
+                            tint = Color.White
+                        )
+                    }
+
                     if (uiState.isTorchAvailable) {
                         IconButton(
                             onClick = viewModel::toggleTorch,
@@ -294,8 +389,44 @@ fun ScannerScreen(
                             )
                         }
                     }
+
+                    IconButton(
+                        onClick = onNavigateToSettings,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
+        }
+
+        if (uiState.isBatchSheetVisible) {
+            BatchQueueBottomSheet(
+                items = uiState.batchItems,
+                onDismiss = viewModel::dismissBatchSheet,
+                onInspectItem = viewModel::inspectBatchItem,
+                onRemoveItem = viewModel::removeBatchItem,
+                onCopyAll = {
+                    val joined = uiState.batchItems.joinToString("\n") { it.rawValue }
+                    PayloadActionDispatcher.copyToClipboard(context, "Batch Scans", joined)
+                        .onSuccess { msg -> if (msg != null) viewModel.showSnackbar(msg) }
+                        .onFailure { err ->
+                            viewModel.showSnackbar(err.localizedMessage ?: "Unable to copy")
+                        }
+                },
+                onShareAll = {
+                    val joined = uiState.batchItems.joinToString("\n") { it.rawValue }
+                    PayloadActionDispatcher.shareText(context, joined)
+                        .onFailure { err ->
+                            viewModel.showSnackbar(err.localizedMessage ?: "Unable to share")
+                        }
+                },
+                onClearAll = viewModel::clearBatchItems
+            )
         }
 
         uiState.activePayload?.let { payload ->

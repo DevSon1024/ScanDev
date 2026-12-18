@@ -17,6 +17,7 @@ class BarcodeAnalyzer(
     maxSupportedZoomRatio: Float,
     private val isAutoZoomEnabled: () -> Boolean,
     private val isScanningPaused: () -> Boolean,
+    private val debounceMsProvider: () -> Long = { DEFAULT_DEBOUNCE_MS },
     private val onZoomSuggested: (Float) -> Boolean,
     private val onBarcodeDetected: (DetectedBarcode) -> Unit
 ) : ImageAnalysis.Analyzer {
@@ -68,7 +69,7 @@ class BarcodeAnalyzer(
                     val match = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() } ?: return@addOnSuccessListener
                     val rawValue = match.rawValue ?: return@addOnSuccessListener
                     val now = System.currentTimeMillis()
-                    if (rawValue == lastDetectedValue && now - lastDetectedTimestampMs < DEBOUNCE_INTERVAL_MS) {
+                    if (rawValue == lastDetectedValue && now - lastDetectedTimestampMs < debounceMsProvider()) {
                         return@addOnSuccessListener
                     }
 
@@ -103,6 +104,6 @@ class BarcodeAnalyzer(
     }
 
     private companion object {
-        const val DEBOUNCE_INTERVAL_MS = 1500L
+        const val DEFAULT_DEBOUNCE_MS = 1500L
     }
 }

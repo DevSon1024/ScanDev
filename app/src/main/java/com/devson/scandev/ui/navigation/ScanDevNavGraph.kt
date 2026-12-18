@@ -1,0 +1,59 @@
+package com.devson.scandev.ui.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.devson.scandev.ui.history.HistoryScreen
+import com.devson.scandev.ui.scanner.CameraPermissionGate
+import com.devson.scandev.ui.scanner.ScannerScreen
+import com.devson.scandev.ui.settings.SettingsScreen
+
+object ScanDevRoutes {
+    const val SCANNER = "scanner"
+    const val HISTORY = "history"
+    const val SETTINGS = "settings"
+}
+
+@Composable
+fun ScanDevNavGraph(
+    modifier: Modifier = Modifier,
+    navController: NavHostController = rememberNavController()
+) {
+    NavHost(
+        navController = navController,
+        startDestination = ScanDevRoutes.SCANNER,
+        modifier = modifier
+    ) {
+        composable(ScanDevRoutes.SCANNER) {
+            CameraPermissionGate {
+                ScannerScreen(
+                    onNavigateToHistory = {
+                        navController.navigate(ScanDevRoutes.HISTORY) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onNavigateToSettings = {
+                        navController.navigate(ScanDevRoutes.SETTINGS) {
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+        }
+
+        composable(ScanDevRoutes.HISTORY) {
+            HistoryScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ScanDevRoutes.SETTINGS) {
+            SettingsScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+    }
+}

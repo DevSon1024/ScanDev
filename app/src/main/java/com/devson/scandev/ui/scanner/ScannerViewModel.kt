@@ -1,5 +1,6 @@
 package com.devson.scandev.ui.scanner
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Size
@@ -17,14 +18,19 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.compose.ui.geometry.Offset
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.devson.scandev.data.local.ScanDevDatabase
+import com.devson.scandev.data.local.ScanHistoryRepository
+import com.devson.scandev.data.preferences.SettingsRepository
 import com.devson.scandev.scanner.analyzer.BarcodeAnalyzer
 import com.devson.scandev.scanner.analyzer.GalleryBarcodeDecoder
 import com.devson.scandev.scanner.model.DetectedBarcode
+import com.devson.scandev.scanner.model.ScannedPayload
 import com.devson.scandev.scanner.parser.PayloadParser
+import com.devson.scandev.scanner.util.ScanFeedbackPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -38,7 +44,13 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class ScannerViewModel : ViewModel() {
+class ScannerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val settingsRepository = SettingsRepository(application)
+    private val historyRepository = ScanHistoryRepository(
+        ScanDevDatabase.getInstance(application).scanHistoryDao()
+    )
+    private val feedbackPlayer = ScanFeedbackPlayer()
 
     private val _surfaceRequests = MutableStateFlow<SurfaceRequest?>(null)
     val surfaceRequests: StateFlow<SurfaceRequest?> = _surfaceRequests.asStateFlow()
@@ -71,6 +83,20 @@ class ScannerViewModel : ViewModel() {
     private var boundCamera: Camera? = null
     private var activeAnalyzer: BarcodeAnalyzer? = null
     private var focusClearJob: Job? = null
+    private var lastBatchInsertMs: Long = 0L
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { settings ->
+                _uiState.update {
+                    it.copy(
+                        settings = settings,
+                        isAutoZoomEnabled = settings.isAutoZoomEnabled
+                    )
+                }
+            }
+        }
+    }
 
     suspend fun bindToCamera(appContext: Context, lifecycleOwner: LifecycleOwner) {
         var cameraProvider: ProcessCameraProvider? = null
@@ -109,6 +135,9 @@ class ScannerViewModel : ViewModel() {
                 maxSupportedZoomRatio = maxZoomRatio,
                 isAutoZoomEnabled = { _uiState.value.isAutoZoomEnabled },
                 isScanningPaused = { _uiState.value.isScanningPaused },
+                debounceMsProvider = {
+                    if (_uiState.value.isBatchMode) BATCH_DEBOUNCE_MS else SINGLE_DEBOUNCE_MS
+                },
                 onZoomSuggested = { suggestedRatio ->
                     val currentZoom = zoomLiveData.value
                     val minRatio = currentZoom?.minZoomRatio ?: minZoomRatio
@@ -182,7 +211,63 @@ class ScannerViewModel : ViewModel() {
     }
 
     fun toggleAutoZoom() {
-        _uiState.update { it.copy(isAutoZoomEnabled = !it.isAutoZoomEnabled) }
+        val next = !_uiState.value.isAutoZoomEnabled
+        _uiState.update { it.copy(isAutoZoomEnabled = next) }
+        viewModelScope.launch {
+            settingsRepository.setAutoZoomEnabled(next)
+        }
+    }
+
+    fun toggleBatchMode() {
+        _uiState.update { state ->
+            val nextBatch = !state.isBatchMode
+            state.copy(
+                isBatchMode = nextBatch,
+                isScanningPaused = false,
+                activePayload = null,
+                isBatchSheetVisible = false
+            )
+        }
+    }
+
+    fun openBatchSheet() {
+        _uiState.update { it.copy(isBatchSheetVisible = true, isScanningPaused = true) }
+    }
+
+    fun dismissBatchSheet() {
+        _uiState.update { it.copy(isBatchSheetVisible = false, isScanningPaused = false) }
+    }
+
+    fun inspectBatchItem(payload: ScannedPayload) {
+        _uiState.update {
+            it.copy(
+                isBatchSheetVisible = false,
+                activePayload = payload,
+                isScanningPaused = true
+            )
+        }
+    }
+
+    fun removeBatchItem(index: Int) {
+        _uiState.update { state ->
+            if (index !in state.batchItems.indices) return@update state
+            val updated = state.batchItems.toMutableList().apply { removeAt(index) }
+            state.copy(
+                batchItems = updated,
+                isBatchSheetVisible = if (updated.isEmpty()) false else state.isBatchSheetVisible,
+                isScanningPaused = if (updated.isEmpty()) false else state.isScanningPaused
+            )
+        }
+    }
+
+    fun clearBatchItems() {
+        _uiState.update {
+            it.copy(
+                batchItems = emptyList(),
+                isBatchSheetVisible = false,
+                isScanningPaused = false
+            )
+        }
     }
 
     fun onPinchZoom(zoomFactor: Float) {
@@ -255,13 +340,50 @@ class ScannerViewModel : ViewModel() {
     }
 
     private fun handleDetectedBarcode(barcode: DetectedBarcode) {
+        val state = _uiState.value
         val parsed = PayloadParser.parse(barcode)
-        _uiState.update {
-            it.copy(
-                latestScan = barcode,
-                activePayload = parsed,
-                isScanningPaused = true
-            )
+
+        if (state.settings.isBeepEnabled) {
+            feedbackPlayer.playBeep()
+        }
+
+        if (state.settings.isSaveHistoryEnabled) {
+            viewModelScope.launch {
+                historyRepository.insertPayload(parsed, barcode.timestampMs)
+            }
+        }
+
+        if (state.isBatchMode) {
+            val topValue = state.batchItems.firstOrNull()?.rawValue
+            val isImmediateDuplicate =
+                topValue == parsed.rawValue && (barcode.timestampMs - lastBatchInsertMs) < BATCH_DEBOUNCE_MS
+            if (!isImmediateDuplicate) {
+                lastBatchInsertMs = barcode.timestampMs
+                _uiState.update {
+                    it.copy(
+                        latestScan = barcode,
+                        batchItems = listOf(parsed) + it.batchItems,
+                        isScanningPaused = false
+                    )
+                }
+            }
+        } else {
+            if (state.settings.isAutoOpenUrls && parsed is ScannedPayload.WebUrl) {
+                _uiState.update {
+                    it.copy(
+                        latestScan = barcode,
+                        autoOpenUrlEvent = parsed
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        latestScan = barcode,
+                        activePayload = parsed,
+                        isScanningPaused = true
+                    )
+                }
+            }
         }
     }
 
@@ -275,12 +397,12 @@ class ScannerViewModel : ViewModel() {
         }
     }
 
-    fun showSnackbar(message: String) {
-        _uiState.update { it.copy(snackbarMessage = message) }
+    fun consumeAutoOpenUrl() {
+        _uiState.update { it.copy(autoOpenUrlEvent = null) }
     }
 
-    fun clearLatestScan() {
-        _uiState.update { it.copy(latestScan = null) }
+    fun showSnackbar(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     fun consumeSnackbar() {
@@ -293,6 +415,7 @@ class ScannerViewModel : ViewModel() {
         activeAnalyzer?.close()
         activeAnalyzer = null
         analysisExecutor.shutdown()
+        feedbackPlayer.release()
         boundCamera = null
         _surfaceRequests.value = null
         super.onCleared()
@@ -300,5 +423,7 @@ class ScannerViewModel : ViewModel() {
 
     private companion object {
         const val FOCUS_INDICATOR_DURATION_MS = 1000L
+        const val SINGLE_DEBOUNCE_MS = 1500L
+        const val BATCH_DEBOUNCE_MS = 2000L
     }
 }
