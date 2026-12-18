@@ -80,6 +80,10 @@ android {
     }
 }
 
+base {
+    archivesName.set("ScanDev")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
