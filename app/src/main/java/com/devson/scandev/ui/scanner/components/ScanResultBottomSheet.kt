@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -379,6 +380,15 @@ private fun PayloadDetailsCard(payload: ScannedPayload) {
                     DetailRows(rows)
                 }
 
+                is ScannedPayload.DeviceImei -> {
+                    DetailRows(
+                        listOf(
+                            "IMEI" to payload.imei,
+                            "Symbology" to payload.formatName
+                        )
+                    )
+                }
+
                 is ScannedPayload.ProductBarcode -> {
                     DetailRows(
                         listOf(
@@ -472,6 +482,12 @@ private fun payloadMeta(payload: ScannedPayload): PayloadMeta = when (payload) {
         icon = Icons.Rounded.LocationOn,
         actionLabel = "Open in Maps",
         actionIcon = Icons.Rounded.LocationOn
+    )
+    is ScannedPayload.DeviceImei -> PayloadMeta(
+        title = "Device IMEI",
+        icon = Icons.Rounded.PhoneAndroid,
+        actionLabel = "Copy IMEI",
+        actionIcon = Icons.Rounded.ContentCopy
     )
     is ScannedPayload.ProductBarcode -> PayloadMeta(
         title = "Product Barcode",

@@ -47,6 +47,7 @@ fun ScannedPayload.toHistoryEntity(scannedAtMs: Long): ScanHistoryEntity {
         is ScannedPayload.SmsMessage -> "SMS" to phoneNumber
         is ScannedPayload.EmailAddress -> "EMAIL" to address
         is ScannedPayload.GeoLocation -> "GEO" to (query ?: "$latitude, $longitude")
+        is ScannedPayload.DeviceImei -> "IMEI" to imei
         is ScannedPayload.ProductBarcode -> "PRODUCT" to code
         is ScannedPayload.PlainText -> "TEXT" to text.trim().take(80).ifEmpty { rawValue }
     }

@@ -7,6 +7,14 @@ import com.google.mlkit.vision.barcode.common.Barcode
 
 object PayloadParser {
 
+    private val imeiCandidateFormats = setOf(
+        Barcode.FORMAT_CODE_128,
+        Barcode.FORMAT_CODE_39,
+        Barcode.FORMAT_CODE_93,
+        Barcode.FORMAT_ITF,
+        Barcode.FORMAT_CODABAR
+    )
+
     private val productFormats = setOf(
         Barcode.FORMAT_EAN_13,
         Barcode.FORMAT_EAN_8,
@@ -72,6 +80,14 @@ object PayloadParser {
             barcode.valueType == Barcode.TYPE_GEO
         ) {
             parseGeo(raw, trimmed, formatName)?.let { return it }
+        }
+
+        if (barcode.format in imeiCandidateFormats && LuhnValidator.isValidImei(trimmed)) {
+            return ScannedPayload.DeviceImei(
+                rawValue = raw,
+                formatName = formatName,
+                imei = trimmed
+            )
         }
 
         if (barcode.format in productFormats) {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Camera
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.FlashlightOff
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,12 +48,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,7 +63,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.devson.scandev.scanner.action.PayloadActionDispatcher
+import com.devson.scandev.scanner.model.ScanMode
+import com.devson.scandev.scanner.util.BoundingBoxMapper
 import com.devson.scandev.ui.scanner.components.BatchQueueBottomSheet
+import com.devson.scandev.ui.scanner.components.MultiScanResultBottomSheet
 import com.devson.scandev.ui.scanner.components.ScanResultBottomSheet
 import com.devson.scandev.ui.scanner.components.ScannerHudOverlay
 import java.util.Locale
@@ -74,9 +81,15 @@ fun ScannerScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val hapticFeedback = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val surfaceRequest by viewModel.surfaceRequests.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val currentScanMode by rememberUpdatedState(uiState.scanMode)
+    val currentLiveBarcodes by rememberUpdatedState(uiState.liveDetectedBarcodes)
+    val currentHapticsEnabled by rememberUpdatedState(uiState.settings.isHapticsEnabled)
+    val hitPaddingPx = with(density) { 12.dp.toPx() }
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -128,6 +141,28 @@ fun ScannerScreen(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
+                        if (currentScanMode == ScanMode.MULTI) {
+                            val hitBarcode = currentLiveBarcodes.firstOrNull { barcode ->
+                                val box = barcode.boundingBox ?: return@firstOrNull false
+                                val mapped = BoundingBoxMapper.mapToCanvas(
+                                    boundingBox = box,
+                                    imageWidth = barcode.imageWidth,
+                                    imageHeight = barcode.imageHeight,
+                                    rotationDegrees = barcode.rotationDegrees,
+                                    canvasWidth = size.width.toFloat(),
+                                    canvasHeight = size.height.toFloat()
+                                ) ?: return@firstOrNull false
+                                offset.x in (mapped.left - hitPaddingPx)..(mapped.right + hitPaddingPx) &&
+                                    offset.y in (mapped.top - hitPaddingPx)..(mapped.bottom + hitPaddingPx)
+                            }
+                            if (hitBarcode != null) {
+                                if (currentHapticsEnabled) {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                viewModel.selectLiveBarcode(hitBarcode)
+                                return@detectTapGestures
+                            }
+                        }
                         viewModel.onTapToFocus(
                             surfacePoint = offset,
                             viewfinderWidth = size.width.toFloat(),
@@ -145,107 +180,127 @@ fun ScannerScreen(
             }
 
             ScannerHudOverlay(
+                scanMode = uiState.scanMode,
                 latestScan = uiState.latestScan,
+                detectedBarcodes = uiState.liveDetectedBarcodes,
                 focusPoint = uiState.focusPoint,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        Surface(
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF101318).copy(alpha = 0.78f),
-            contentColor = Color.White,
-            tonalElevation = 4.dp
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color(0xFF101318).copy(alpha = 0.80f),
+                contentColor = Color.White,
+                tonalElevation = 4.dp
             ) {
-                Surface(
-                    onClick = viewModel::toggleAutoZoom,
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (uiState.isAutoZoomEnabled) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
-                    } else {
-                        Color.Transparent
-                    },
-                    contentColor = if (uiState.isAutoZoomEnabled) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        Color.White
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (uiState.isAutoZoomEnabled) "Auto-Zoom" else "Manual",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                    ScanMode.entries.forEach { mode ->
+                        val selected = uiState.scanMode == mode
+                        Surface(
+                            onClick = { viewModel.setScanMode(mode) },
+                            shape = RoundedCornerShape(24.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+                            } else {
+                                Color.Transparent
+                            },
+                            contentColor = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                Color.White
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (mode) {
+                                        ScanMode.SINGLE -> "Single"
+                                        ScanMode.MULTI -> "Multi"
+                                        ScanMode.BATCH -> "Batch"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                 }
+            }
 
-                Surface(
-                    onClick = viewModel::resetZoom,
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.White.copy(alpha = 0.08f),
-                    contentColor = Color.White,
-                    modifier = Modifier.heightIn(min = 48.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF101318).copy(alpha = 0.72f),
+                contentColor = Color.White,
+                tonalElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "%.1fx", uiState.currentZoomRatio),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    if (uiState.scanMode != ScanMode.MULTI) {
+                        Surface(
+                            onClick = viewModel::toggleAutoZoom,
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (uiState.isAutoZoomEnabled) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            } else {
+                                Color.Transparent
+                            },
+                            contentColor = Color.White,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CenterFocusStrong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (uiState.isAutoZoomEnabled) "Auto-Zoom" else "Manual",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
-                }
 
-                Surface(
-                    onClick = viewModel::toggleBatchMode,
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (uiState.isBatchMode) {
-                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f)
-                    } else {
-                        Color.Transparent
-                    },
-                    contentColor = if (uiState.isBatchMode) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    } else {
-                        Color.White
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        onClick = viewModel::resetZoom,
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White,
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DynamicFeed,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Batch",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.1fx", uiState.currentZoomRatio),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -263,7 +318,47 @@ fun ScannerScreen(
             SnackbarHost(hostState = snackbarHostState)
 
             AnimatedVisibility(
-                visible = uiState.isBatchMode && uiState.batchItems.isNotEmpty(),
+                visible = uiState.scanMode == ScanMode.MULTI,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
+                val count = uiState.liveDetectedBarcodes.size
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (count > 0) {
+                            if (uiState.settings.isHapticsEnabled) {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            viewModel.captureVisibleBarcodes()
+                        }
+                    },
+                    containerColor = if (count > 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color(0xFF1F242D).copy(alpha = 0.85f)
+                    },
+                    contentColor = if (count > 0) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        Color.White.copy(alpha = 0.6f)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Camera,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Capture ($count)",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = uiState.scanMode == ScanMode.BATCH && uiState.batchItems.isNotEmpty(),
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 }
             ) {
@@ -402,6 +497,37 @@ fun ScannerScreen(
                     }
                 }
             }
+        }
+
+        if (uiState.isMultiSheetVisible && uiState.capturedMultiPayloads.isNotEmpty()) {
+            MultiScanResultBottomSheet(
+                payloads = uiState.capturedMultiPayloads,
+                onDismiss = viewModel::dismissMultiSheet,
+                onInspectItem = viewModel::inspectMultiItem,
+                onCopySingle = { payload ->
+                    PayloadActionDispatcher.copyToClipboard(context, payload.formatName, payload.rawValue)
+                        .onSuccess { msg -> if (msg != null) viewModel.showSnackbar(msg) }
+                        .onFailure { err ->
+                            viewModel.showSnackbar(err.localizedMessage ?: "Unable to copy")
+                        }
+                },
+                onCopySelected = { text ->
+                    PayloadActionDispatcher.copyToClipboard(context, "Captured Codes", text)
+                        .onSuccess { msg -> if (msg != null) viewModel.showSnackbar(msg) }
+                        .onFailure { err ->
+                            viewModel.showSnackbar(err.localizedMessage ?: "Unable to copy")
+                        }
+                },
+                onShareSelected = { text ->
+                    PayloadActionDispatcher.shareText(context, text)
+                        .onFailure { err ->
+                            viewModel.showSnackbar(err.localizedMessage ?: "Unable to share")
+                        }
+                },
+                onSaveSelected = { selectedPayloads ->
+                    viewModel.savePayloadsToHistory(selectedPayloads)
+                }
+            )
         }
 
         if (uiState.isBatchSheetVisible) {

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Sms
@@ -382,6 +383,7 @@ private fun payloadTypeIcon(payloadType: String): ImageVector = when (payloadTyp
     "SMS" -> Icons.Rounded.Sms
     "EMAIL" -> Icons.Rounded.Email
     "GEO" -> Icons.Rounded.LocationOn
+    "IMEI" -> Icons.Rounded.PhoneAndroid
     "PRODUCT" -> Icons.Rounded.ShoppingBag
     else -> Icons.Rounded.TextFields
 }

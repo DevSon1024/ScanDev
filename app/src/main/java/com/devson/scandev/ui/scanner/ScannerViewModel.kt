@@ -28,10 +28,12 @@ import com.devson.scandev.data.preferences.SettingsRepository
 import com.devson.scandev.scanner.analyzer.BarcodeAnalyzer
 import com.devson.scandev.scanner.analyzer.GalleryBarcodeDecoder
 import com.devson.scandev.scanner.model.DetectedBarcode
+import com.devson.scandev.scanner.model.ScanMode
 import com.devson.scandev.scanner.model.ScannedPayload
 import com.devson.scandev.scanner.parser.PayloadParser
 import com.devson.scandev.scanner.util.ScanFeedbackPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -72,7 +75,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     ResolutionStrategy(
-                        Size(1280, 720),
+                        Size(1920, 1080),
                         ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                     )
                 )
@@ -84,6 +87,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private var activeAnalyzer: BarcodeAnalyzer? = null
     private var focusClearJob: Job? = null
     private var lastBatchInsertMs: Long = 0L
+    private val multiTtlCache = LinkedHashMap<String, DetectedBarcode>()
 
     init {
         viewModelScope.launch {
@@ -133,10 +137,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
             val analyzer = BarcodeAnalyzer(
                 maxSupportedZoomRatio = maxZoomRatio,
-                isAutoZoomEnabled = { _uiState.value.isAutoZoomEnabled },
+                isAutoZoomEnabled = {
+                    _uiState.value.settings.isAutoZoomEnabled && _uiState.value.scanMode != ScanMode.MULTI
+                },
                 isScanningPaused = { _uiState.value.isScanningPaused },
+                isMultiMode = { _uiState.value.scanMode == ScanMode.MULTI },
                 debounceMsProvider = {
-                    if (_uiState.value.isBatchMode) BATCH_DEBOUNCE_MS else SINGLE_DEBOUNCE_MS
+                    if (_uiState.value.scanMode == ScanMode.BATCH) BATCH_DEBOUNCE_MS else SINGLE_DEBOUNCE_MS
                 },
                 onZoomSuggested = { suggestedRatio ->
                     val currentZoom = zoomLiveData.value
@@ -146,7 +153,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     camera.cameraControl.setZoomRatio(clamped)
                     true
                 },
-                onBarcodeDetected = ::handleDetectedBarcode
+                onBarcodesDetected = ::handleDetectedBarcodes
             )
             activeAnalyzer = analyzer
             imageAnalysisUseCase.setAnalyzer(analysisExecutor, analyzer)
@@ -218,15 +225,97 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleBatchMode() {
-        _uiState.update { state ->
-            val nextBatch = !state.isBatchMode
-            state.copy(
-                isBatchMode = nextBatch,
-                isScanningPaused = false,
+    fun setScanMode(mode: ScanMode) {
+        multiTtlCache.clear()
+        if (mode == ScanMode.MULTI && _uiState.value.currentZoomRatio > 1.05f) {
+            resetZoom()
+        }
+        _uiState.update {
+            it.copy(
+                scanMode = mode,
+                liveDetectedBarcodes = emptyList(),
+                capturedMultiPayloads = emptyList(),
+                isMultiSheetVisible = false,
+                isBatchSheetVisible = false,
                 activePayload = null,
-                isBatchSheetVisible = false
+                latestScan = null,
+                isScanningPaused = false
             )
+        }
+    }
+
+    fun captureVisibleBarcodes() {
+        val visible = _uiState.value.liveDetectedBarcodes
+        if (visible.isEmpty()) return
+
+        if (_uiState.value.settings.isBeepEnabled) {
+            feedbackPlayer.playBeep()
+        }
+
+        val parsed = visible.map(PayloadParser::parse)
+        _uiState.update {
+            it.copy(
+                capturedMultiPayloads = parsed,
+                isMultiSheetVisible = true,
+                isScanningPaused = true
+            )
+        }
+    }
+
+    fun selectLiveBarcode(barcode: DetectedBarcode) {
+        val state = _uiState.value
+        val parsed = PayloadParser.parse(barcode)
+
+        if (state.settings.isBeepEnabled) {
+            feedbackPlayer.playBeep()
+        }
+        if (state.settings.isSaveHistoryEnabled) {
+            viewModelScope.launch {
+                historyRepository.insertPayload(parsed, barcode.timestampMs)
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                latestScan = barcode,
+                activePayload = parsed,
+                isScanningPaused = true
+            )
+        }
+    }
+
+    fun inspectMultiItem(payload: ScannedPayload) {
+        _uiState.update {
+            it.copy(
+                isMultiSheetVisible = false,
+                activePayload = payload,
+                isScanningPaused = true
+            )
+        }
+    }
+
+    fun dismissMultiSheet() {
+        _uiState.update {
+            it.copy(
+                capturedMultiPayloads = emptyList(),
+                isMultiSheetVisible = false,
+                isScanningPaused = false
+            )
+        }
+    }
+
+    fun savePayloadsToHistory(payloads: List<ScannedPayload>) {
+        if (payloads.isEmpty()) return
+        viewModelScope.launch {
+            val baseTime = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                payloads.forEachIndexed { index, payload ->
+                    historyRepository.insertPayload(payload, baseTime + index)
+                }
+            }
+            _uiState.update {
+                it.copy(snackbarMessage = "Saved ${payloads.size} codes to history")
+            }
         }
     }
 
@@ -312,18 +401,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             _uiState.update { it.copy(isGalleryDecoding = true) }
-            val result = GalleryBarcodeDecoder.decodeFromUri(context.applicationContext, uri)
+            val result = GalleryBarcodeDecoder.decodeAllFromUri(context.applicationContext, uri)
             result.fold(
-                onSuccess = { barcode ->
-                    if (barcode != null) {
-                        _uiState.update { it.copy(isGalleryDecoding = false) }
-                        handleDetectedBarcode(barcode)
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isGalleryDecoding = false,
-                                snackbarMessage = "No QR or barcode found in image"
-                            )
+                onSuccess = { barcodes ->
+                    when {
+                        barcodes.isEmpty() -> {
+                            _uiState.update {
+                                it.copy(
+                                    isGalleryDecoding = false,
+                                    snackbarMessage = "No QR or barcode found in image"
+                                )
+                            }
+                        }
+                        barcodes.size == 1 -> {
+                            _uiState.update { it.copy(isGalleryDecoding = false) }
+                            selectLiveBarcode(barcodes.first())
+                        }
+                        else -> {
+                            val parsed = barcodes.map(PayloadParser::parse)
+                            _uiState.update {
+                                it.copy(
+                                    isGalleryDecoding = false,
+                                    capturedMultiPayloads = parsed,
+                                    isMultiSheetVisible = true,
+                                    isScanningPaused = true
+                                )
+                            }
                         }
                     }
                 },
@@ -339,8 +442,27 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun handleDetectedBarcode(barcode: DetectedBarcode) {
+    private fun handleDetectedBarcodes(barcodes: List<DetectedBarcode>) {
         val state = _uiState.value
+        if (state.scanMode == ScanMode.MULTI) {
+            val now = System.currentTimeMillis()
+            for (barcode in barcodes) {
+                multiTtlCache[barcode.rawValue] = barcode
+            }
+            val iterator = multiTtlCache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (now - entry.value.timestampMs > MULTI_TTL_MS) {
+                    iterator.remove()
+                }
+            }
+            val stabilized = multiTtlCache.values
+                .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
+            _uiState.update { it.copy(liveDetectedBarcodes = stabilized) }
+            return
+        }
+
+        val barcode = barcodes.firstOrNull() ?: return
         val parsed = PayloadParser.parse(barcode)
 
         if (state.settings.isBeepEnabled) {
@@ -353,7 +475,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        if (state.isBatchMode) {
+        if (state.scanMode == ScanMode.BATCH) {
             val topValue = state.batchItems.firstOrNull()?.rawValue
             val isImmediateDuplicate =
                 topValue == parsed.rawValue && (barcode.timestampMs - lastBatchInsertMs) < BATCH_DEBOUNCE_MS
@@ -388,11 +510,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissResultSheet() {
+        val hasMultiCapture = _uiState.value.capturedMultiPayloads.isNotEmpty()
         _uiState.update {
             it.copy(
                 activePayload = null,
                 latestScan = null,
-                isScanningPaused = false
+                isMultiSheetVisible = hasMultiCapture,
+                isScanningPaused = hasMultiCapture
             )
         }
     }
@@ -416,6 +540,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         activeAnalyzer = null
         analysisExecutor.shutdown()
         feedbackPlayer.release()
+        multiTtlCache.clear()
         boundCamera = null
         _surfaceRequests.value = null
         super.onCleared()
@@ -425,5 +550,6 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         const val FOCUS_INDICATOR_DURATION_MS = 1000L
         const val SINGLE_DEBOUNCE_MS = 1500L
         const val BATCH_DEBOUNCE_MS = 2000L
+        const val MULTI_TTL_MS = 500L
     }
 }

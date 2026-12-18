@@ -18,7 +18,7 @@ import kotlin.coroutines.resumeWithException
 
 object GalleryBarcodeDecoder {
 
-    suspend fun decodeFromUri(context: Context, uri: Uri): Result<DetectedBarcode?> =
+    suspend fun decodeAllFromUri(context: Context, uri: Uri): Result<List<DetectedBarcode>> =
         withContext(Dispatchers.IO) {
             val options = BarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
@@ -46,24 +46,25 @@ object GalleryBarcodeDecoder {
                         }
                 }
 
-                val match = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                val rawValue = match?.rawValue
-                val detected = if (match != null && rawValue != null) {
-                    DetectedBarcode(
-                        rawValue = rawValue,
-                        displayValue = match.displayValue ?: rawValue,
-                        format = match.format,
-                        formatName = barcodeFormatLabel(match.format),
-                        valueType = match.valueType,
-                        boundingBox = match.boundingBox?.let(::Rect),
-                        imageWidth = inputImage.width,
-                        imageHeight = inputImage.height,
-                        rotationDegrees = inputImage.rotationDegrees,
-                        timestampMs = System.currentTimeMillis()
-                    )
-                } else {
-                    null
-                }
+                val now = System.currentTimeMillis()
+                val detected = barcodes
+                    .mapNotNull { match ->
+                        val rawValue = match.rawValue?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        DetectedBarcode(
+                            rawValue = rawValue,
+                            displayValue = match.displayValue ?: rawValue,
+                            format = match.format,
+                            formatName = barcodeFormatLabel(match.format),
+                            valueType = match.valueType,
+                            boundingBox = match.boundingBox?.let(::Rect),
+                            imageWidth = inputImage.width,
+                            imageHeight = inputImage.height,
+                            rotationDegrees = inputImage.rotationDegrees,
+                            timestampMs = now
+                        )
+                    }
+                    .distinctBy { it.rawValue }
+                    .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
 
                 Result.success(detected)
             } catch (e: CancellationException) {

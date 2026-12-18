@@ -80,6 +80,13 @@ sealed interface ScannedPayload {
     ) : ScannedPayload
 
     @Immutable
+    data class DeviceImei(
+        override val rawValue: String,
+        override val formatName: String,
+        val imei: String
+    ) : ScannedPayload
+
+    @Immutable
     data class ProductBarcode(
         override val rawValue: String,
         override val formatName: String,

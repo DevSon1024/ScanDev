@@ -118,6 +118,10 @@ object PayloadActionDispatcher {
                 )
             }
 
+            is ScannedPayload.DeviceImei -> {
+                copyToClipboard(context, "Device IMEI", payload.imei)
+            }
+
             is ScannedPayload.ProductBarcode -> {
                 val searchUrl = "https://www.google.com/search?q=${Uri.encode(payload.code)}"
                 launchIntent(

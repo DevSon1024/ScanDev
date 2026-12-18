@@ -17,9 +17,10 @@ class BarcodeAnalyzer(
     maxSupportedZoomRatio: Float,
     private val isAutoZoomEnabled: () -> Boolean,
     private val isScanningPaused: () -> Boolean,
+    private val isMultiMode: () -> Boolean,
     private val debounceMsProvider: () -> Long = { DEFAULT_DEBOUNCE_MS },
     private val onZoomSuggested: (Float) -> Boolean,
-    private val onBarcodeDetected: (DetectedBarcode) -> Unit
+    private val onBarcodesDetected: (List<DetectedBarcode>) -> Unit
 ) : ImageAnalysis.Analyzer {
 
     private val options = BarcodeScannerOptions.Builder()
@@ -66,30 +67,39 @@ class BarcodeAnalyzer(
             val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
             scanner.process(inputImage)
                 .addOnSuccessListener { barcodes ->
-                    val match = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() } ?: return@addOnSuccessListener
-                    val rawValue = match.rawValue ?: return@addOnSuccessListener
                     val now = System.currentTimeMillis()
-                    if (rawValue == lastDetectedValue && now - lastDetectedTimestampMs < debounceMsProvider()) {
-                        return@addOnSuccessListener
+                    val mapped = barcodes
+                        .mapNotNull { match ->
+                            val rawValue = match.rawValue?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            DetectedBarcode(
+                                rawValue = rawValue,
+                                displayValue = match.displayValue ?: rawValue,
+                                format = match.format,
+                                formatName = barcodeFormatLabel(match.format),
+                                valueType = match.valueType,
+                                boundingBox = match.boundingBox?.let(::Rect),
+                                imageWidth = imageWidth,
+                                imageHeight = imageHeight,
+                                rotationDegrees = rotationDegrees,
+                                timestampMs = now
+                            )
+                        }
+                        .distinctBy { it.rawValue }
+                        .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
+
+                    if (isMultiMode()) {
+                        onBarcodesDetected(mapped)
+                    } else {
+                        val first = mapped.firstOrNull() ?: return@addOnSuccessListener
+                        if (first.rawValue == lastDetectedValue &&
+                            now - lastDetectedTimestampMs < debounceMsProvider()
+                        ) {
+                            return@addOnSuccessListener
+                        }
+                        lastDetectedValue = first.rawValue
+                        lastDetectedTimestampMs = now
+                        onBarcodesDetected(listOf(first))
                     }
-
-                    lastDetectedValue = rawValue
-                    lastDetectedTimestampMs = now
-
-                    onBarcodeDetected(
-                        DetectedBarcode(
-                            rawValue = rawValue,
-                            displayValue = match.displayValue ?: rawValue,
-                            format = match.format,
-                            formatName = barcodeFormatLabel(match.format),
-                            valueType = match.valueType,
-                            boundingBox = match.boundingBox?.let(::Rect),
-                            imageWidth = imageWidth,
-                            imageHeight = imageHeight,
-                            rotationDegrees = rotationDegrees,
-                            timestampMs = now
-                        )
-                    )
                 }
                 .addOnCompleteListener {
                     imageProxy.close()
