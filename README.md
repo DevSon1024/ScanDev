@@ -12,6 +12,15 @@ Native Android QR & barcode scanner built with Kotlin, Jetpack Compose, Material
   <img src="Screenshots/ScanDev-Demo.gif" alt="ScanDev Device Demo" width="300" />
 </p>
 
+## Screenshots
+
+<p align="center">
+  <img src="Screenshots/1-SingleCode_ScannerResult.jpg" alt="Single Scan Result" width="180" />
+  <img src="Screenshots/2-MultiCode-ScannerScreen.jpg" alt="Multi Barcode & IMEI Capture" width="180" />
+  <img src="Screenshots/3-HistoryScreen.jpg" alt="Offline Scan History" width="180" />
+  <img src="Screenshots/4-SettingsScreen.jpg" alt="Settings" width="180" />
+</p>
+
 ## Features
 
 - **Scan Modes:**
