@@ -9,12 +9,16 @@ import androidx.navigation.compose.rememberNavController
 import com.devson.scandev.ui.history.HistoryScreen
 import com.devson.scandev.ui.scanner.CameraPermissionGate
 import com.devson.scandev.ui.scanner.ScannerScreen
+import com.devson.scandev.ui.settings.AboutScreen
+import com.devson.scandev.ui.settings.PrivacyPolicyScreen
 import com.devson.scandev.ui.settings.SettingsScreen
 
 object ScanDevRoutes {
     const val SCANNER = "scanner"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val PRIVACY_POLICY = "privacy_policy"
+    const val ABOUT = "about"
 }
 
 @Composable
@@ -52,6 +56,28 @@ fun ScanDevNavGraph(
 
         composable(ScanDevRoutes.SETTINGS) {
             SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToPrivacyPolicy = {
+                    navController.navigate(ScanDevRoutes.PRIVACY_POLICY) {
+                        launchSingleTop = true
+                    }
+                },
+                onNavigateToAbout = {
+                    navController.navigate(ScanDevRoutes.ABOUT) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
+        composable(ScanDevRoutes.PRIVACY_POLICY) {
+            PrivacyPolicyScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ScanDevRoutes.ABOUT) {
+            AboutScreen(
                 onBack = { navController.popBackStack() }
             )
         }
