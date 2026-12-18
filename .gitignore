@@ -18,3 +18,4 @@ local.properties
 /*.log
 update_details.md
 *.properties
+.kotlin
