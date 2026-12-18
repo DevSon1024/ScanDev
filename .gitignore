@@ -17,3 +17,4 @@ local.properties
 /*.txt
 /*.log
 update_details.md
+*.properties

@@ -1,5 +1,6 @@
 package com.devson.scandev.ui.scanner
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,6 +77,8 @@ fun ScannerScreen(
     onNavigateToHistory: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedImageUri: Uri? = null,
+    onSharedImageHandled: () -> Unit = {},
     viewModel: ScannerViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -101,6 +104,12 @@ fun ScannerScreen(
 
     LaunchedEffect(lifecycleOwner) {
         viewModel.bindToCamera(context.applicationContext, lifecycleOwner)
+    }
+
+    LaunchedEffect(sharedImageUri) {
+        val uri = sharedImageUri ?: return@LaunchedEffect
+        viewModel.decodeGalleryImage(context, uri)
+        onSharedImageHandled()
     }
 
     LaunchedEffect(uiState.latestScan?.timestampMs) {

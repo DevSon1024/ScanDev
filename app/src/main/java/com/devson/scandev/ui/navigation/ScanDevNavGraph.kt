@@ -1,6 +1,8 @@
 package com.devson.scandev.ui.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -24,8 +26,16 @@ object ScanDevRoutes {
 @Composable
 fun ScanDevNavGraph(
     modifier: Modifier = Modifier,
+    sharedImageUri: Uri? = null,
+    onSharedImageHandled: () -> Unit = {},
     navController: NavHostController = rememberNavController()
 ) {
+    LaunchedEffect(sharedImageUri) {
+        if (sharedImageUri != null && navController.currentDestination?.route != ScanDevRoutes.SCANNER) {
+            navController.popBackStack(ScanDevRoutes.SCANNER, inclusive = false)
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = ScanDevRoutes.SCANNER,
@@ -34,6 +44,8 @@ fun ScanDevNavGraph(
         composable(ScanDevRoutes.SCANNER) {
             CameraPermissionGate {
                 ScannerScreen(
+                    sharedImageUri = sharedImageUri,
+                    onSharedImageHandled = onSharedImageHandled,
                     onNavigateToHistory = {
                         navController.navigate(ScanDevRoutes.HISTORY) {
                             launchSingleTop = true
