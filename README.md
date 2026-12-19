@@ -6,6 +6,20 @@
 
 Native Android QR & barcode scanner built with Kotlin, Jetpack Compose, Material 3, CameraX, and bundled ML Kit.
 
+## Download
+
+<p align="center">
+  <a href="https://scandev.en.uptodown.com/android" title="Download ScanDev">
+    <img src="https://stc.utdstc.com/img/mediakit/download-gio-big-w.png" alt="Download ScanDev on Uptodown" width="200" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/DevSon1024/ScanDev/releases/latest">
+    <img src="https://img.shields.io/github/v/release/DevSon1024/ScanDev?label=Download%20Latest%20APK&logo=github&style=for-the-badge" alt="Download Latest APK on GitHub" />
+  </a>
+</p>
+
 ## Demo
 
 <p align="center">
